@@ -119,7 +119,7 @@ Save the following as C:\xampp\labriqo-db.local.php, above the htdocs folder. Us
         'password' => 'REPLACE_WITH_A_RANDOM_PASSWORD',
     ];
 
-You can also supply LABRIQO_DB_USER and LABRIQO_DB_PASSWORD through the environment running PHP. Use phpMyAdmin with an administrative account for schema upgrades.
+You can also supply `LABRIQO_DB_USER` and `LABRIQO_DB_PASSWORD` through the environment running PHP. For remote or custom database setups, optionally set `LABRIQO_DB_HOST`, `LABRIQO_DB_PORT`, and `LABRIQO_DB_NAME` (or include `'host'`, `'port'`, and `'database'` keys in `labriqo-db.local.php`). Use phpMyAdmin with an administrative account for schema upgrades.
 
 ### Create the first staff account
 
@@ -158,7 +158,7 @@ Sign in using that email and the original password. The account opens the staff 
 | --- | --- |
 | Page returns 404 | Check that `index.php` is inside `C:\xampp\htdocs\Labriqo`. If Apache uses a custom port, include it in the URL. |
 | Labriqo is temporarily unavailable | Check that MySQL is running and `labriqo` is visible in phpMyAdmin. Review the PHP error log for the underlying error. |
-| Database connection refused or access denied | `config/db.php` uses port `3306` by default. Check the dedicated database account and its password file, or check both environment variables. Set `LABRIQO_DB_PORT` for a different port. |
+| Database connection refused or access denied | `config/db.php` uses `127.0.0.1`, port `3306`, and database `labriqo` by default. Check the dedicated database account and its password file, or check the environment variables (`LABRIQO_DB_HOST`, `LABRIQO_DB_PORT`, `LABRIQO_DB_NAME`, `LABRIQO_DB_USER`, `LABRIQO_DB_PASSWORD`). |
 | PHP reports a missing extension | Run `C:\xampp\php\php.exe -m` to check for `pdo_mysql` and `mbstring`. Enable the missing extension in XAMPP's `php.ini` and restart Apache. |
 
 ## Borrow and return equipment
@@ -384,7 +384,7 @@ To test the workflow, reserve the last available units, add two students to the 
 
 - **Partial returns.** In **Returns**, record any quantity up to the outstanding amount. For tagged equipment, enter the exact tags for that batch. The loan stays open for its outstanding units. The borrowing slip shows each recorded outcome.
 - **Damaged or missing units.** Record each outcome as a separate batch. A damaged return goes to the repair hold and stays unavailable for lending. From **Equipment**, open the **held for inspection or repair** link to restock cleared units or discard them with a reason. A missing unit reduces total stock and retires its tag, if it has one. A loan closes when every issued unit is accounted for.
-- **Staff activity.** Open **Dashboard → Staff activity** to see account decisions, request decisions, pickups, issues, extensions, return outcomes, and damage resolutions. The log starts recording after this update. Quantity adjustments remain available in **Equipment → Stock history**.
+- **Staff activity.** Open **Dashboard → Staff activity** to see account decisions, request decisions, pickups, issues, extensions, return outcomes, damage resolutions, equipment and asset changes, and category updates. The log starts recording after this update. Quantity adjustments remain available in **Equipment → Stock history**.
 
 ### Upgrade for return outcomes and staff activity
 
@@ -440,3 +440,9 @@ For an existing database that already supports partial returns, run this once in
 
     ALTER TABLE loan_settlements
         MODIFY COLUMN outcome ENUM('returned', 'damaged', 'missing', 'inspection') NOT NULL;
+
+For an existing database that does not yet include the overdue and dashboard query indexes, run the following once in phpMyAdmin with `labriqo` selected. A fresh import of `database.sql` already includes both indexes.
+
+    ALTER TABLE borrow_requests
+        ADD INDEX borrow_status_due (status, due_date),
+        ADD INDEX borrow_user_status_due (user_id, status, due_date);
