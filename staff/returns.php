@@ -2,7 +2,7 @@
 
 require_once __DIR__ . '/../includes/auth.php';
 
-function recordReturn(PDO $database, int $requestId, int $returnedQuantity, string $condition, string $assetTags, int $expectedSettled, int $staffId, string $outcome): void
+function recordReturn(PDO $database, int $requestId, int $returnedQuantity, string $condition, string $assetTags, int $expectedSettled, int $staffId, string $outcome): string
 {
     $lookup = $database->prepare('SELECT equipment_id FROM borrow_requests WHERE id = ?');
     $lookup->execute([$requestId]);
@@ -45,14 +45,26 @@ function recordReturn(PDO $database, int $requestId, int $returnedQuantity, stri
         $holdForRepair = in_array($outcome, ['inspection', 'damaged'], true);
         $confirmed = [];
         if ($item['tracks_assets']) {
-            $issued = $database->prepare(
+            $issuedAssets = $database->prepare(
                 'SELECT asset_tag FROM equipment_assets WHERE equipment_id = ? AND current_request_id = ?'
             );
-            $issued->execute([$equipmentId, $requestId]);
-            $expected = $issued->fetchAll(PDO::FETCH_COLUMN);
-            $confirmed = array_map('trim', explode(',', $assetTags));
-            if (count($confirmed) !== $returnedQuantity || count(array_unique($confirmed)) !== $returnedQuantity
-                || array_diff($confirmed, $expected) !== []) {
+            $issuedAssets->execute([$equipmentId, $requestId]);
+            $expected = $issuedAssets->fetchAll(PDO::FETCH_COLUMN);
+            $expectedByLower = [];
+            foreach ($expected as $tag) {
+                $expectedByLower[mb_strtolower($tag, 'UTF-8')] = $tag;
+            }
+            $rawTags = array_map('trim', explode(',', $assetTags));
+            $seenLower = [];
+            foreach ($rawTags as $rawTag) {
+                $lower = mb_strtolower($rawTag, 'UTF-8');
+                if ($rawTag === '' || !isset($expectedByLower[$lower]) || isset($seenLower[$lower])) {
+                    throw new DomainException('Enter one distinct tag per unit from the tags still on this loan.');
+                }
+                $seenLower[$lower] = true;
+                $confirmed[] = $expectedByLower[$lower];
+            }
+            if (count($confirmed) !== $returnedQuantity) {
                 throw new DomainException('Enter one distinct tag per unit from the tags still on this loan.');
             }
 
@@ -79,9 +91,16 @@ function recordReturn(PDO $database, int $requestId, int $returnedQuantity, stri
             $outcome === 'missing' ? $returnedQuantity : 0,
             $equipmentId,
         ]);
+        $waitlistExceeded = false;
         if ($outcome === 'missing') {
             $before = (int) $item['total_quantity'];
-            recordStockAdjustment($database, $equipmentId, $staffId, $before, $before - $returnedQuantity, "Missing from loan #{$requestId}");
+            $after = $before - $returnedQuantity;
+            recordStockAdjustment($database, $equipmentId, $staffId, $before, $after, "Missing from loan #{$requestId}");
+            $waiting = $database->prepare(
+                "SELECT 1 FROM borrow_requests WHERE equipment_id = ? AND status = 'waitlisted' AND quantity > ? LIMIT 1"
+            );
+            $waiting->execute([$equipmentId, $after]);
+            $waitlistExceeded = $waiting->fetchColumn() !== false;
         }
 
         $event = $database->prepare(
@@ -114,6 +133,10 @@ function recordReturn(PDO $database, int $requestId, int $returnedQuantity, stri
         };
         recordStaffActivity($database, $staffId, $action, 'Loan', $requestId, "{$returnedQuantity} units");
         $database->commit();
+
+        return $waitlistExceeded
+            ? 'Loan update recorded. One or more waitlisted requests now exceed total stock and need review.'
+            : 'Loan update recorded.';
     } catch (Throwable $exception) {
         if ($database->inTransaction()) {
             $database->rollBack();
@@ -127,6 +150,10 @@ $basePath = '../';
 $pageTitle = 'Returns';
 $database = db();
 $errors = [];
+
+$studentId = trim(queryValue('student_id'));
+$view = queryValue('view') === 'overdue' ? 'overdue' : 'all';
+$currentPage = filter_var(queryValue('page'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     checkCsrf();
@@ -146,17 +173,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Keep the note to 1,000 characters.';
     } else {
         try {
-            recordReturn($database, $requestId, $quantity, $condition, formValue('asset_tags'), $expectedSettled, $user['id'], $outcome);
-            $_SESSION['notice'] = 'Loan update recorded.';
-            redirect('returns.php');
+            $_SESSION['notice'] = recordReturn($database, $requestId, $quantity, $condition, formValue('asset_tags'), $expectedSettled, $user['id'], $outcome);
+            $returnQuery = [];
+            if ($studentId !== '' && validText($studentId, 30)) {
+                $returnQuery['student_id'] = $studentId;
+            }
+            if ($view === 'overdue') {
+                $returnQuery['view'] = 'overdue';
+            }
+            if ($currentPage !== false && $currentPage > 1) {
+                $returnQuery['page'] = $currentPage;
+            }
+            redirect('returns.php' . ($returnQuery !== [] ? '?' . http_build_query($returnQuery) : ''));
         } catch (DomainException $exception) {
             $errors[] = $exception->getMessage();
         }
     }
 }
 
-$studentId = trim(queryValue('student_id'));
-$view = queryValue('view') === 'overdue' ? 'overdue' : 'all';
 $loans = [];
 
 if ($studentId !== '' && !validText($studentId, 30)) {

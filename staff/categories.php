@@ -23,8 +23,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Choose a valid category action.';
     } else {
         try {
+            $database->beginTransaction();
             if ($action === 'add') {
                 $database->prepare('INSERT INTO categories (name) VALUES (?)')->execute([$categoryName]);
+                $newCategoryId = (int) $database->lastInsertId();
+                recordStaffActivity($database, $user['id'], 'Category added', 'Category', $newCategoryId, $categoryName);
                 $notice = 'Category added.';
             } else {
                 $rename = $database->prepare('UPDATE categories SET name = ? WHERE id = ?');
@@ -36,19 +39,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($exists->fetchColumn() === false) {
                         throw new DomainException('This category is unavailable.');
                     }
+                } else {
+                    recordStaffActivity($database, $user['id'], 'Category renamed', 'Category', $categoryEditId, $categoryName);
                 }
                 $notice = 'Category updated.';
             }
+            $database->commit();
 
             $_SESSION['notice'] = $notice;
             redirect('categories.php');
         } catch (DomainException $exception) {
+            if ($database->inTransaction()) {
+                $database->rollBack();
+            }
             $errors[] = $exception->getMessage();
         } catch (PDOException $exception) {
+            if ($database->inTransaction()) {
+                $database->rollBack();
+            }
             if (($exception->errorInfo[1] ?? null) !== 1062) {
                 throw $exception;
             }
             $errors[] = 'That category name is already in use.';
+        } catch (Throwable $exception) {
+            if ($database->inTransaction()) {
+                $database->rollBack();
+            }
+            throw $exception;
         }
     }
 }

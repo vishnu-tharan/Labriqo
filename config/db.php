@@ -10,9 +10,9 @@ function db(): PDO
     static $connection = null;
 
     if ($connection === null) {
-        $host = '127.0.0.1';
+        $host = getenv('LABRIQO_DB_HOST') ?: '127.0.0.1';
         $port = getenv('LABRIQO_DB_PORT') ?: '3306';
-        $database = 'labriqo';
+        $database = getenv('LABRIQO_DB_NAME') ?: 'labriqo';
         $username = getenv('LABRIQO_DB_USER');
         $password = getenv('LABRIQO_DB_PASSWORD');
         if ($username === false && $password === false) {
@@ -20,6 +20,9 @@ function db(): PDO
             $localConfig = dirname(__DIR__, 3) . '/labriqo-db.local.php';
             if (is_file($localConfig)) {
                 $credentials = require $localConfig;
+                $host = is_string($credentials['host'] ?? null) && trim($credentials['host']) !== '' ? trim($credentials['host']) : $host;
+                $port = isset($credentials['port']) && (string) $credentials['port'] !== '' ? (string) $credentials['port'] : $port;
+                $database = is_string($credentials['database'] ?? null) && trim($credentials['database']) !== '' ? trim($credentials['database']) : $database;
                 $username = $credentials['username'] ?? '';
                 $password = $credentials['password'] ?? '';
             }

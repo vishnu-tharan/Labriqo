@@ -22,9 +22,11 @@ function saveEquipment(PDO $database, array $fields, ?int $id, int $staffId, str
                 (:equipment_code, :name, :category_id, :description, :total_quantity, :available_quantity, :location, :image_url, :is_under_maintenance)'
         );
         $statement->execute($fields);
+        $newId = (int) $database->lastInsertId();
         if ($fields['total_quantity'] > 0) {
-            recordStockAdjustment($database, (int) $database->lastInsertId(), $staffId, 0, $fields['total_quantity'], 'Initial inventory');
+            recordStockAdjustment($database, $newId, $staffId, 0, $fields['total_quantity'], 'Initial inventory');
         }
+        recordStaffActivity($database, $staffId, 'Equipment added', 'Equipment', $newId, $fields['equipment_code']);
         return;
     }
 
@@ -66,6 +68,7 @@ function saveEquipment(PDO $database, array $fields, ?int $id, int $staffId, str
         }
         recordStockAdjustment($database, $id, $staffId, (int) $item['total_quantity'], $fields['total_quantity'], $reason);
     }
+    recordStaffActivity($database, $staffId, 'Equipment updated', 'Equipment', $id, $fields['equipment_code']);
 }
 
 function changeAssets(PDO $database, int $equipmentId, int $staffId, string $action): string
@@ -96,6 +99,7 @@ function changeAssets(PDO $database, int $equipmentId, int $staffId, string $act
             $add->execute([$equipmentId, $tag]);
         }
         $database->prepare('UPDATE equipment SET tracks_assets = 1 WHERE id = ?')->execute([$equipmentId]);
+        recordStaffActivity($database, $staffId, 'Asset tracking enabled', 'Equipment', $equipmentId, count($tags) . ' units');
         return 'Asset tracking enabled.';
     }
 
@@ -141,6 +145,7 @@ function changeAssets(PDO $database, int $equipmentId, int $staffId, string $act
     );
     $adjust->execute([$change, $change, $equipmentId]);
     recordStockAdjustment($database, $equipmentId, $staffId, (int) $item['total_quantity'], (int) $item['total_quantity'] + $change, $reason);
+    recordStaffActivity($database, $staffId, $change > 0 ? 'Asset added' : 'Asset retired', 'Equipment', $equipmentId, $change > 0 ? $tags[0] : "Asset #{$assetId}");
     return $change > 0 ? 'Asset added.' : 'Asset retired.';
 }
 
@@ -187,16 +192,28 @@ function resolveDamage(PDO $database, int $equipmentId, int $staffId): string
          available_quantity = available_quantity + ?, total_quantity = total_quantity - ? WHERE id = ?'
     );
     $adjust->execute([$quantity, $discarding ? 0 : $quantity, $discarding ? $quantity : 0, $equipmentId]);
+    $waitlistExceeded = false;
     if ($discarding) {
         $before = (int) $item['total_quantity'];
-        recordStockAdjustment($database, $equipmentId, $staffId, $before, $before - $quantity, $reason);
+        $after = $before - $quantity;
+        recordStockAdjustment($database, $equipmentId, $staffId, $before, $after, $reason);
+        $waiting = $database->prepare(
+            "SELECT 1 FROM borrow_requests WHERE equipment_id = ? AND status = 'waitlisted' AND quantity > ? LIMIT 1"
+        );
+        $waiting->execute([$equipmentId, $after]);
+        $waitlistExceeded = $waiting->fetchColumn() !== false;
     }
 
     recordStaffActivity($database, $staffId, $discarding ? 'Damaged units discarded' : 'Units marked repaired', 'Equipment', $equipmentId, "{$quantity} units");
-    return $discarding ? 'Damaged units discarded.' : 'Repaired units are available again.';
+    if ($discarding) {
+        return $waitlistExceeded
+            ? 'Damaged units discarded. One or more waitlisted requests now exceed total stock and need review.'
+            : 'Damaged units discarded.';
+    }
+    return 'Repaired units are available again.';
 }
 
-function removeEquipment(PDO $database, int $id): string
+function removeEquipment(PDO $database, int $id, int $staffId): string
 {
     $item = findActiveEquipment($database, $id, true);
 
@@ -211,8 +228,14 @@ function removeEquipment(PDO $database, int $id): string
     );
     $activeRequest->execute([$id]);
 
-    if ($activeRequest->fetchColumn() !== false || $item['available_quantity'] < $item['total_quantity']) {
+    if ($activeRequest->fetchColumn() !== false) {
         throw new DomainException('Resolve pending requests and active loans before removing this equipment.');
+    }
+    if ((int) $item['damaged_quantity'] > 0) {
+        throw new DomainException('Resolve units held for inspection or repair before removing this equipment.');
+    }
+    if ($item['available_quantity'] < $item['total_quantity']) {
+        throw new DomainException('Resolve pending requests, active loans, and repair holds before removing this equipment.');
     }
 
     $history = $database->prepare('SELECT id FROM borrow_requests WHERE equipment_id = ? LIMIT 1');
@@ -223,10 +246,12 @@ function removeEquipment(PDO $database, int $id): string
 
     if ($item['tracks_assets'] || $history->fetchColumn() !== false || $adjustments->fetchColumn() !== false) {
         $database->prepare('UPDATE equipment SET is_active = 0 WHERE id = ?')->execute([$id]);
+        recordStaffActivity($database, $staffId, 'Equipment archived', 'Equipment', $id, $item['equipment_code']);
         return 'Equipment archived. Its history is still available.';
     }
 
     $database->prepare('DELETE FROM equipment WHERE id = ?')->execute([$id]);
+    recordStaffActivity($database, $staffId, 'Equipment removed', 'Equipment', $id, $item['equipment_code']);
     return 'Equipment removed.';
 }
 
@@ -338,7 +363,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
             if ($mode === 'remove') {
-                $notice = removeEquipment($database, $id);
+                $notice = removeEquipment($database, $id, $user['id']);
             } elseif ($mode === 'damage') {
                 $notice = resolveDamage($database, $id, $user['id']);
             } elseif ($mode === 'assets') {
@@ -743,7 +768,7 @@ require __DIR__ . '/../includes/header.php';
             <div class="field">
                 <label for="image-url">Local image path (optional)</label>
                 <input id="image-url" name="image_url" maxlength="255"
-                       value="<?= safeEquipmentImage($fields['image_url']) ? escape($fields['image_url']) : '' ?>">
+                       value="<?= escape($fields['image_url']) ?>">
                 <small>Choose an image already stored under assets/, such as assets/multimeter.png.</small>
             </div>
             <div class="form-actions">

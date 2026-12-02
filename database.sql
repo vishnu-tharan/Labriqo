@@ -80,6 +80,8 @@ CREATE TABLE IF NOT EXISTS borrow_requests (
     collection_deadline DATETIME DEFAULT NULL,
     INDEX borrow_collection_deadline (status, collection_deadline),
     INDEX borrow_equipment_queue (equipment_id, status, id),
+    INDEX borrow_status_due (status, due_date),
+    INDEX borrow_user_status_due (user_id, status, due_date),
     CONSTRAINT borrow_requests_user_fk FOREIGN KEY (user_id) REFERENCES users (id),
     CONSTRAINT borrow_requests_equipment_fk FOREIGN KEY (equipment_id) REFERENCES equipment (id),
     CONSTRAINT borrow_requests_positive_quantity CHECK (quantity > 0)

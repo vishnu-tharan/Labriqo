@@ -33,7 +33,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         if (!$limited) {
             // Match the work of checking a wrong password when the email is unknown.
-            $hash = $account['password'] ?? '$2y$10$FAMih48I4dBocbVDWm8Fs.Vy/Cii/G/dMNewIL1JnSGl08CXH/y';
+            $hash = $account['password'] ?? '$2y$10$VpbplHx51ACs7CLWgv9nCursLdKXDAKZqD/.zTsKL.irnXAsJDoPe';
             if (password_verify($password, $hash) && $account !== false) {
                 if ($account['role'] === 'student' && !$account['is_approved']) {
                     $errors[] = 'Your student account is awaiting staff approval.';

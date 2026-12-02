@@ -185,7 +185,40 @@ if (isset($_GET['slip'])) {
 $errors = [];
 $requestId = false;
 $dueDate = '';
+$condition = '';
+$assetTagsInput = '';
 $rejectionReason = '';
+
+$statusOptions = [
+    'all' => 'All statuses',
+    'extensions' => 'Extension requests',
+    'pending' => 'Pending',
+    'waitlisted' => 'Waitlisted',
+    'reserved' => 'Awaiting collection',
+    'expired' => 'Collection expired',
+    'borrowed' => 'Borrowed',
+    'returned' => 'Returned',
+    'rejected' => 'Rejected',
+    'cancelled' => 'Cancelled',
+];
+$status = queryValue('status');
+if (!isset($statusOptions[$status])) {
+    $status = 'pending';
+}
+$studentId = trim(queryValue('student_id'));
+$equipmentId = filter_var(queryValue('equipment_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$currentPage = filter_var(queryValue('page'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+
+$requestQuery = ['status' => $status];
+if ($studentId !== '' && validText($studentId, 30)) {
+    $requestQuery['student_id'] = $studentId;
+}
+if ($equipmentId !== false) {
+    $requestQuery['equipment_id'] = $equipmentId;
+}
+if ($currentPage !== false && $currentPage > 1) {
+    $requestQuery['page'] = $currentPage;
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && formValue('action') === 'extension') {
     checkCsrf();
@@ -198,7 +231,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && formValue('action') === 'extension'
         }
         reviewExtension($database, $requestId, $version, formValue('decision'), trim(formValue('extension_review_note')), $user['id']);
         $_SESSION['notice'] = 'Extension decision saved.';
-        redirect('requests.php?status=extensions');
+        redirect('requests.php?' . http_build_query($requestQuery));
     } catch (DomainException $exception) {
         $errors[] = $exception->getMessage();
     }
@@ -210,6 +243,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && formValue('action') !== 'extension'
     $decision = formValue('decision');
     $dueDate = formValue('due_date');
     $condition = trim(formValue('issue_condition'));
+    $assetTagsInput = trim(formValue('asset_tags'));
     $rejectionReason = trim(formValue('rejection_reason'));
 
     if ($requestId === false || !in_array($decision, ['approve', 'reserve', 'collect', 'reject'], true)) {
@@ -223,7 +257,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && formValue('action') !== 'extension'
     } else {
         try {
             if ($decision !== 'reject') {
-                approveRequest($database, $requestId, $dueDate, $condition, $decision, formValue('asset_tags'), $user['id']);
+                approveRequest($database, $requestId, $dueDate, $condition, $decision, $assetTagsInput, $user['id']);
                 $_SESSION['notice'] = $decision === 'reserve'
                     ? 'Equipment reserved for 48 hours.'
                     : 'Equipment issued.';
@@ -249,32 +283,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && formValue('action') !== 'extension'
                 $_SESSION['notice'] = 'Request rejected.';
             }
 
-            redirect('requests.php');
+            redirect('requests.php?' . http_build_query($requestQuery));
         } catch (DomainException $exception) {
             $errors[] = $exception->getMessage();
         }
     }
 }
 
-$statusOptions = [
-    'all' => 'All statuses',
-    'extensions' => 'Extension requests',
-    'pending' => 'Pending',
-    'waitlisted' => 'Waitlisted',
-    'reserved' => 'Awaiting collection',
-    'expired' => 'Collection expired',
-    'borrowed' => 'Borrowed',
-    'returned' => 'Returned',
-    'rejected' => 'Rejected',
-    'cancelled' => 'Cancelled',
-];
-$status = queryValue('status');
-if (!isset($statusOptions[$status])) {
-    $status = 'pending';
-}
-
-$studentId = trim(queryValue('student_id'));
-$equipmentId = filter_var(queryValue('equipment_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $equipmentOptions = $database->query('SELECT id, name, equipment_code FROM equipment ORDER BY name, equipment_code')->fetchAll();
 $today = $database->query('SELECT CURRENT_DATE()')->fetchColumn();
 $requests = [];
@@ -452,10 +467,11 @@ require __DIR__ . '/../includes/header.php';
                                            min="<?= escape($today) ?>" required
                                            value="<?= (int) $request['id'] === $requestId ? escape($dueDate) : '' ?>">
                                     <label for="issue-condition-<?= (int) $request['id'] ?>">Condition at issue</label>
-                                    <textarea id="issue-condition-<?= (int) $request['id'] ?>" name="issue_condition" rows="2" maxlength="1000" required></textarea>
+                                    <textarea id="issue-condition-<?= (int) $request['id'] ?>" name="issue_condition" rows="2" maxlength="1000" required><?= (int) $request['id'] === $requestId ? escape($condition) : '' ?></textarea>
                                     <?php if ($request['tracks_assets']): ?>
                                         <label for="issue-assets-<?= (int) $request['id'] ?>">Asset tags, separated by commas</label>
-                                        <input id="issue-assets-<?= (int) $request['id'] ?>" name="asset_tags" required>
+                                        <input id="issue-assets-<?= (int) $request['id'] ?>" name="asset_tags"
+                                               value="<?= (int) $request['id'] === $requestId ? escape($assetTagsInput) : '' ?>" required>
                                         <a href="equipment.php?mode=assets&amp;id=<?= (int) $request['equipment_id'] ?>">View tagged units in storage</a>
                                     <?php endif; ?>
                                     <?php if ($request['status'] === 'reserved'): ?>

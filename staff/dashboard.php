@@ -94,8 +94,8 @@ $statement = $database->prepare(
     "SELECT id, name, student_id, email, department FROM users
      WHERE role = 'student' AND is_approved = 0 ORDER BY created_at, id"
 );
-$pagination = paginate($database, $statement, []);
-$pendingStudents = $pagination['records'];
+$studentPagination = paginate($database, $statement, []);
+$pendingStudents = $studentPagination['records'];
 
 $inventory = $database->query(
     'SELECT COUNT(*) AS equipment_types, COALESCE(SUM(total_quantity), 0) AS total_units
@@ -222,6 +222,19 @@ require __DIR__ . '/../includes/header.php';
                 </tbody>
             </table>
         </div>
+        <?php if ($studentPagination['pages'] > 1): ?>
+            <nav class="pagination" aria-label="Student approval pages">
+                <?php if ($studentPagination['page'] > 1): ?>
+                    <a class="button" rel="prev"
+                       href="?<?= escape(http_build_query(['page' => $studentPagination['page'] - 1])) ?>#student-approvals">Previous</a>
+                <?php endif; ?>
+                <span>Page <?= (int) $studentPagination['page'] ?> of <?= (int) $studentPagination['pages'] ?></span>
+                <?php if ($studentPagination['page'] < $studentPagination['pages']): ?>
+                    <a class="button" rel="next"
+                       href="?<?= escape(http_build_query(['page' => $studentPagination['page'] + 1])) ?>#student-approvals">Next</a>
+                <?php endif; ?>
+            </nav>
+        <?php endif; ?>
     <?php endif; ?>
 </section>
 

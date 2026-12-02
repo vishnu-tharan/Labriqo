@@ -29,22 +29,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $limited = countAttempt($database, ipAttemptScope('reg'), $window) > 5;
     if ($limited) {
         limitResponse($window);
-    }
-    $errors = $limited
-        ? ['Too many registration attempts. Try again later.']
-        : profileErrors($name, $email, $department);
+        $errors = ['Too many registration attempts. Try again later.'];
+    } else {
+        $errors = profileErrors($name, $email, $department);
 
-    if (!validText($studentId, 30)) {
-        $errors[] = 'Enter a student ID of up to 30 characters.';
-    }
+        if (!validText($studentId, 30)) {
+            $errors[] = 'Enter a student ID of up to 30 characters.';
+        }
 
-    $policyError = passwordPolicyError($password);
-    if ($policyError !== null) {
-        $errors[] = $policyError;
-    }
+        $policyError = passwordPolicyError($password);
+        if ($policyError !== null) {
+            $errors[] = $policyError;
+        }
 
-    if ($password !== $confirmation) {
-        $errors[] = 'The passwords do not match.';
+        if ($password !== $confirmation) {
+            $errors[] = 'The passwords do not match.';
+        }
     }
 
     if ($errors === []) {

@@ -87,7 +87,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && formValue('action') === 'extension'
         }
         requestExtension($database, $user['id'], $requestId, formValue('extension_due_date'), trim(formValue('extension_reason')));
         $_SESSION['notice'] = 'Extension requested. The current due date applies until staff approve it.';
-        redirect('requests.php?' . http_build_query(['status' => $status, 'equipment_id' => $equipmentFilter, 'page' => queryValue('page')]));
+        $page = filter_var(queryValue('page'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        redirect('requests.php?' . http_build_query([
+            'status' => $status,
+            'equipment_id' => $equipmentFilter,
+            'page' => $page === false ? 1 : $page,
+        ]));
     } catch (DomainException $exception) {
         $errors[] = $exception->getMessage();
     }
@@ -135,7 +140,8 @@ $statement = $database->prepare(
             DATE(r.request_date) AS requested_on,
             r.extension_due_date, r.extension_reason, r.extension_status, r.extension_review_note,
             r.preferred_date, r.issue_date, r.due_date, r.return_date, r.rejection_reason, e.name, e.equipment_code, e.is_active,
-            (r.status = 'borrowed' AND r.due_date < CURRENT_DATE()) AS is_overdue
+            (r.status = 'borrowed' AND r.due_date < CURRENT_DATE()) AS is_overdue,
+            GREATEST(DATE_ADD(r.due_date, INTERVAL 1 DAY), CURRENT_DATE()) AS min_extension_date
      FROM borrow_requests r JOIN equipment e ON r.equipment_id = e.id
      WHERE r.user_id = ?
        AND (? IS NULL OR r.equipment_id = ?)
@@ -268,7 +274,7 @@ require __DIR__ . '/../includes/header.php';
                                         <input type="hidden" name="request_id" value="<?= (int) $request['id'] ?>">
                                         <label for="extension-date-<?= (int) $request['id'] ?>">Requested due date</label>
                                         <input id="extension-date-<?= (int) $request['id'] ?>" name="extension_due_date"
-                                               type="date" required>
+                                               type="date" min="<?= escape($request['min_extension_date']) ?>" required>
                                         <label for="extension-reason-<?= (int) $request['id'] ?>">Extension reason</label>
                                         <textarea id="extension-reason-<?= (int) $request['id'] ?>" name="extension_reason"
                                                   rows="3" maxlength="1000" required></textarea>
